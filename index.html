@@ -43,8 +43,10 @@ li input[type=checkbox]{width:28px;height:28px;min-height:0;flex:none}
 li.done label span{text-decoration:line-through;color:var(--mut)}
 li button{min-height:44px;padding:0 12px}
 .mut{color:var(--mut);font-size:.95rem}
+.st{font-size:.95rem;color:var(--mut);margin:-8px 0 14px}.st.bad{color:var(--warn);font-weight:700}
 </style></head><body><main>
 <h1>Reservas del fin de semana</h1>
+<p class="st" id="st" role="status"></p>
 
 <section class="card">
  <div class="nav"><button id="prev" aria-label="Mes anterior">‹</button><h2 id="mt"></h2><button id="next" aria-label="Mes siguiente">›</button></div>
@@ -72,8 +74,16 @@ li button{min-height:44px;padding:0 12px}
  <ul id="tl"></ul>
 </section>
 
+<section class="card"><h2>Conexión con Google Sheets</h2>
+ <p class="mut">Pegá el link que te dio Google al publicar el script y la clave que elegiste.</p>
+ <label for="cu">Link del script</label><input id="cu" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off">
+ <label for="ck">Clave</label><input id="ck" type="password" autocomplete="off">
+ <div class="row" style="margin-top:10px"><button id="cc">Conectar</button><button id="cl">Copiar link para otro teléfono</button></div>
+ <p class="mut" id="cm" role="status"></p>
+</section>
+
 <section class="card"><h2>Respaldo</h2>
- <p class="mut">Las reservas se guardan solo en este teléfono. Copiá el respaldo de vez en cuando y guardalo en una nota o enviatelo por WhatsApp.</p>
+ <p class="mut">Si la app está conectada con Google Sheets, las reservas también quedan guardadas ahí. Igual podés copiar un respaldo de vez en cuando y guardarlo en una nota.</p>
  <textarea id="bk" rows="3" aria-label="Texto del respaldo"></textarea>
  <div class="row" style="margin-top:10px"><button id="bc">Copiar respaldo</button><button id="br">Restaurar</button></div>
  <p class="mut" id="bm" role="status"></p>
@@ -142,20 +152,20 @@ $('#fsave').onclick=()=>{
  if(f.o<=f.i)return er('La salida tiene que ser después de la entrada.');
  const c=S.b.find(x=>x.id!==eid&&f.i<x.o&&x.i<f.o);
  if(c)return er('Se pisa con la reserva de '+c.n+' ('+fmt(c.i)+' al '+fmt(c.o)+').');
- if(eid){Object.assign(S.b.find(x=>x.id===eid),f)}else S.b.push({id:Date.now().toString(36),...f});
- save();const d=dt(f.i);y=d.getUTCFullYear();m=d.getUTCMonth();closeForm();all();
+ let it;if(eid){it=S.b.find(x=>x.id===eid);Object.assign(it,f)}else{it={id:Date.now().toString(36),...f};S.b.push(it)}
+ save();push({op:'put',kind:'b',item:it});const d=dt(f.i);y=d.getUTCFullYear();m=d.getUTCMonth();closeForm();all();
 };
 $('#fdel').onclick=()=>{
  if(!armed){armed=true;$('#fdel').textContent='Tocá de nuevo para borrar';return}
- S.b=S.b.filter(x=>x.id!==eid);save();closeForm();all();
+ const id=eid;S.b=S.b.filter(x=>x.id!==id);save();push({op:'del',kind:'b',id});closeForm();all();
 };
 
-$('#ta').onclick=()=>{const v=$('#ti').value.trim();if(!v)return;S.t.push({id:Date.now().toString(36),x:v,d:false});$('#ti').value='';save();tasks()};
+$('#ta').onclick=()=>{const v=$('#ti').value.trim();if(!v)return;const it={id:Date.now().toString(36),x:v,d:false};S.t.push(it);$('#ti').value='';save();push({op:'put',kind:'t',item:it});tasks()};
 $('#ti').onkeydown=e=>{if(e.key==='Enter')$('#ta').click()};
 $('#tl').onclick=e=>{
  const c=e.target.closest('[data-t]'),x=e.target.closest('[data-x]');
- if(c){const t=S.t.find(t=>t.id===c.dataset.t);t.d=c.checked;save();tasks()}
- if(x){S.t=S.t.filter(t=>t.id!==x.dataset.x);save();tasks()}
+ if(c){const t=S.t.find(t=>t.id===c.dataset.t);t.d=c.checked;save();push({op:'put',kind:'t',item:t});tasks()}
+ if(x){const id=x.dataset.x;S.t=S.t.filter(t=>t.id!==id);save();push({op:'del',kind:'t',id});tasks()}
 };
 
 $('#bc').onclick=async()=>{
@@ -164,8 +174,46 @@ $('#bc').onclick=async()=>{
  catch(e){$('#bm').textContent='Mantené apretado el texto de arriba, elegí «Copiar» y guardalo en una nota.'}
 };
 $('#br').onclick=()=>{
- try{const o=JSON.parse($('#bk').value);if(!o||!Array.isArray(o.b)||!Array.isArray(o.t))throw 0;S=o;save();all();$('#bm').textContent='Respaldo restaurado.'}
+ try{const o=JSON.parse($('#bk').value);if(!o||!Array.isArray(o.b)||!Array.isArray(o.t))throw 0;S=o;save();queueAll();all();sync();$('#bm').textContent='Respaldo restaurado.'}
  catch(e){$('#bm').textContent='No se pudo restaurar. Pegá primero el texto del respaldo completo en el cuadro de arriba.'}
 };
-all();
+let C={},Q=[],busy=false;
+try{C=JSON.parse(localStorage.getItem('reservas-cfg'))||{}}catch(e){}
+try{Q=JSON.parse(localStorage.getItem('reservas-q'))||[]}catch(e){}
+try{const h=location.hash.match(/^#c=(.+)$/);if(h){const o=JSON.parse(decodeURIComponent(h[1]));if(o.u&&o.k){C={u:o.u,k:o.k};localStorage.setItem('reservas-cfg',JSON.stringify(C))}history.replaceState(null,'',location.pathname+location.search)}}catch(e){}
+const sq=()=>{try{localStorage.setItem('reservas-q',JSON.stringify(Q))}catch(e){}};
+const ok=()=>!!(C.u&&C.k);
+const stat=(t,bad)=>{const e=$('#st');e.textContent=t;e.className='st'+(bad?' bad':'')};
+async function call(b){
+ const r=await fetch(C.u,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({k:C.k,...b})});
+ const j=await r.json();if(!j.ok)throw new Error(j.e||'error');return j;
+}
+async function sync(){
+ if(!ok()){stat('Sin conectar con Google Sheets: las reservas están solo en este teléfono.',true);return}
+ if(busy)return;busy=true;stat('Sincronizando…');let fail=false;
+ try{
+  while(Q.length){await call(Q[0]);Q.shift();sq()}
+  const j=await call({op:'list'});
+  if(!Q.length){S={b:j.b,t:j.t};save();all();stat('Sincronizado ✓ '+new Date().toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'}))}
+ }catch(e){fail=true;stat(e.message==='clave'?'La clave es incorrecta. Revisala en «Conexión».':Q.length?'Sin conexión. Hay '+Q.length+' cambio(s) por enviar.':'No se pudo conectar. Revisá el link en «Conexión».',true)}
+ busy=false;if(!fail&&Q.length)sync();
+}
+const push=op=>{if(!ok())return;Q.push(op);sq();sync()};
+const queueAll=()=>{if(!ok())return;S.b.forEach(i=>Q.push({op:'put',kind:'b',item:i}));S.t.forEach(i=>Q.push({op:'put',kind:'t',item:i}));sq()};
+$('#cu').value=C.u||'';$('#ck').value=C.k||'';
+$('#cc').onclick=()=>{
+ const u=$('#cu').value.trim(),k=$('#ck').value.trim();
+ if(!/^https:\/\/script\.google\.com\//.test(u)||!k){$('#cm').textContent='Revisá que el link empiece con https://script.google.com/ y que hayas escrito la clave.';return}
+ C={u,k};try{localStorage.setItem('reservas-cfg',JSON.stringify(C))}catch(e){}
+ queueAll();sync();$('#cm').textContent='Conectando… mirá el estado arriba de todo.';
+};
+$('#cl').onclick=async()=>{
+ if(!ok()){$('#cm').textContent='Primero conectá la app.';return}
+ const l=location.origin+location.pathname+'#c='+encodeURIComponent(JSON.stringify(C));
+ try{await navigator.clipboard.writeText(l);$('#cm').textContent='Link copiado. Mandalo solo a personas de confianza: incluye la clave.'}
+ catch(e){$('#bk').value=l;$('#bk').select();$('#cm').textContent='Copiá el link que apareció en el cuadro de «Respaldo» y mandalo por WhatsApp.'}
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+addEventListener('online',sync);
+all();sync();
 </script></body></html>
